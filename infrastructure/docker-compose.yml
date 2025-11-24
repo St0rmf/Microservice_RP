@@ -1,0 +1,212 @@
+version: '3.8'
+
+services:
+
+  traefik:
+    image: traefik:v2.11
+    command:
+      - --providers.docker=true
+      - --providers.file.filename=/dynamic.yml
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      - --api.insecure=true
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8080:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ../gateway/traefik/traefik.yml:/traefik.yml
+      - ../gateway/traefik/dynamic.yml:/dynamic.yml
+      - ../gateway/traefik/certs:/certs:ro
+    networks:
+      - backend_net
+
+  # -----------------------------
+  # KEYCLOAK + DATABASE
+  # -----------------------------
+  keycloak:
+    image: quay.io/keycloak/keycloak:24.0.0
+    environment:
+      KC_DB: postgres
+      KC_DB_URL_HOST: keycloak-db
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: keycloak
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+    command: start-dev
+    ports:
+      - "8081:8080"
+    depends_on:
+      - keycloak-db
+    networks:
+      - backend_net
+
+  keycloak-db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: keycloak
+    volumes:
+      - keycloak-db-data:/var/lib/postgresql/data
+    networks:
+      - backend_net
+
+  # -----------------------------
+  # USER SERVICE + DB
+  # -----------------------------
+  postgres-user:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: users
+      POSTGRES_USER: users
+      POSTGRES_PASSWORD: users
+    volumes:
+      - pg-user-data:/var/lib/postgresql/data
+    networks:
+      - backend_net
+
+  user-service:
+    build:
+      context: ../microservices/user-service
+    environment:
+      DATABASE_URL: postgres://users:users@postgres-user:5432/users
+      KEYCLOAK_PUBLIC_KEY: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvdpJr3hX5X7I1M0lDjTjmJlHrFpY79K2SmX25Hrc9MYZGHS1h6qtnoJ0grKojEswXbBbk3D4fwgkA62KxWRASEajHADrFafO6DyBihp9FAdJS+ObpNjccu009voEP/I8IcE+6hlViJFfLeT+PS1Eo8FgMu8OfLSh74U2oOeocXqqcOYF2aSmO9DuU+3cBRMSVyq6G3xzRy51nE0hZZxAm13YTsHZaUIS5aBuAjIkX0c2DVqA/9hkzjsCJb6l4HUpYEAKq3DfphgHddlK5H/nagtnkngxb9E7H2iM7VAfPlGVrI/kxUz0NpbKIP8gtVbn+fGBpqIEEP+7BJ+Cv44jwwIDAQAB"
+    depends_on:
+      - postgres-user
+      - keycloak
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.user.rule=Host(`maboutique.test`) && PathPrefix(`/users`)"
+      - "traefik.http.routers.user.entrypoints=websecure"
+      - "traefik.http.routers.user.tls=true"
+    networks:
+      - backend_net
+
+  # -----------------------------
+  # PRODUCT SERVICE + DB
+  # -----------------------------
+  postgres-product:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: products
+      POSTGRES_USER: products
+      POSTGRES_PASSWORD: products
+    volumes:
+      - pg-product-data:/var/lib/postgresql/data
+    networks:
+      - backend_net
+
+  product-service:
+    build:
+      context: ../microservices/product-service
+    environment:
+      DATABASE_URL: postgres://products:products@postgres-product:5432/products
+      KEYCLOAK_PUBLIC_KEY: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvdpJr3hX5X7I1M0lDjTjmJlHrFpY79K2SmX25Hrc9MYZGHS1h6qtnoJ0grKojEswXbBbk3D4fwgkA62KxWRASEajHADrFafO6DyBihp9FAdJS+ObpNjccu009voEP/I8IcE+6hlViJFfLeT+PS1Eo8FgMu8OfLSh74U2oOeocXqqcOYF2aSmO9DuU+3cBRMSVyq6G3xzRy51nE0hZZxAm13YTsHZaUIS5aBuAjIkX0c2DVqA/9hkzjsCJb6l4HUpYEAKq3DfphgHddlK5H/nagtnkngxb9E7H2iM7VAfPlGVrI/kxUz0NpbKIP8gtVbn+fGBpqIEEP+7BJ+Cv44jwwIDAQAB"
+    depends_on:
+      - postgres-product
+      - keycloak
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.product.rule=Host(`maboutique.test`) && PathPrefix(`/products`)"
+      - "traefik.http.routers.product.entrypoints=websecure"
+      - "traefik.http.routers.product.tls=true"
+    networks:
+      - backend_net
+
+  # -----------------------------
+  # CART SERVICE + DB
+  # -----------------------------
+  postgres-cart:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: cart
+      POSTGRES_USER: cart
+      POSTGRES_PASSWORD: cart
+    volumes:
+      - pg-cart-data:/var/lib/postgresql/data
+    networks:
+      - backend_net
+
+  cart-service:
+    build:
+      context: ../microservices/cart-service
+    environment:
+      DATABASE_URL: postgres://cart:cart@postgres-cart:5432/cart
+      KEYCLOAK_PUBLIC_KEY: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvdpJr3hX5X7I1M0lDjTjmJlHrFpY79K2SmX25Hrc9MYZGHS1h6qtnoJ0grKojEswXbBbk3D4fwgkA62KxWRASEajHADrFafO6DyBihp9FAdJS+ObpNjccu009voEP/I8IcE+6hlViJFfLeT+PS1Eo8FgMu8OfLSh74U2oOeocXqqcOYF2aSmO9DuU+3cBRMSVyq6G3xzRy51nE0hZZxAm13YTsHZaUIS5aBuAjIkX0c2DVqA/9hkzjsCJb6l4HUpYEAKq3DfphgHddlK5H/nagtnkngxb9E7H2iM7VAfPlGVrI/kxUz0NpbKIP8gtVbn+fGBpqIEEP+7BJ+Cv44jwwIDAQAB"
+    depends_on:
+      - postgres-cart
+      - keycloak
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.cart.rule=Host(`maboutique.test`) && PathPrefix(`/cart`)"
+      - "traefik.http.routers.cart.entrypoints=websecure"
+      - "traefik.http.routers.cart.tls=true"
+    networks:
+      - backend_net
+
+  # -----------------------------
+  # ORDER SERVICE + DB
+  # -----------------------------
+  postgres-order:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: orders
+      POSTGRES_PASSWORD: orders
+    volumes:
+      - pg-order-data:/var/lib/postgresql/data
+    networks:
+      - backend_net
+
+  order-service:
+    build:
+      context: ../microservices/order-service
+    environment:
+      DATABASE_URL: postgres://orders:orders@postgres-order:5432/orders
+      KEYCLOAK_PUBLIC_KEY: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvdpJr3hX5X7I1M0lDjTjmJlHrFpY79K2SmX25Hrc9MYZGHS1h6qtnoJ0grKojEswXbBbk3D4fwgkA62KxWRASEajHADrFafO6DyBihp9FAdJS+ObpNjccu009voEP/I8IcE+6hlViJFfLeT+PS1Eo8FgMu8OfLSh74U2oOeocXqqcOYF2aSmO9DuU+3cBRMSVyq6G3xzRy51nE0hZZxAm13YTsHZaUIS5aBuAjIkX0c2DVqA/9hkzjsCJb6l4HUpYEAKq3DfphgHddlK5H/nagtnkngxb9E7H2iM7VAfPlGVrI/kxUz0NpbKIP8gtVbn+fGBpqIEEP+7BJ+Cv44jwwIDAQAB"
+    depends_on:
+      - postgres-order
+      - keycloak
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.order.rule=Host(`maboutique.test`) && PathPrefix(`/orders`)"
+      - "traefik.http.routers.order.entrypoints=websecure"
+      - "traefik.http.routers.order.tls=true"
+    networks:
+      - backend_net
+
+    # -----------------------------
+  # MONITORING
+  # -----------------------------
+  prometheus:
+    image: prom/prometheus:v2.54.0
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+    ports:
+      - "9090:9090"
+    networks:
+      - backend_net
+
+  grafana:
+    image: grafana/grafana:11.0.0
+    ports:
+      - "3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    depends_on:
+      - prometheus
+    networks:
+      - backend_net
+
+networks:
+  backend_net:
+
+volumes:
+  keycloak-db-data:
+  pg-user-data:
+  pg-product-data:
+  pg-cart-data:
+  pg-order-data:

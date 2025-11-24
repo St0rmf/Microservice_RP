@@ -1,0 +1,6 @@
+tls:
+  certificates:
+    - certFile: "/certs/maboutique.crt"
+      keyFile: "/certs/maboutique.key"
+
+http: {}
